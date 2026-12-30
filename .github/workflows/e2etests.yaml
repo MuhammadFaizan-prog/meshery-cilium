@@ -1,6 +1,9 @@
 name: (E2E Tests) Meshery Adapter for Cilium Tests
 
 on:
+  push:
+    branches:
+      - e2e-174
   pull_request:
     branches:
       - "*"
@@ -57,7 +60,7 @@ jobs:
 
   TestCilium:
     needs: SetPatternfile
-    uses: meshery/meshery/.github/workflows/test_adaptersv2.yaml@master
+    uses: MuhammadFaizan-prog/meshery/.github/workflows/test_adaptersv2.yaml@ci/register-k8s-connection-27547
     with:
       expected_resources: cilium,cilium-operator
       expected_resources_types: pod,pod
