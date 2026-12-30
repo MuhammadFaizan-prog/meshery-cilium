@@ -1,7 +1,0 @@
-name: CiliumMesh
-services:
-  cilium:
-    type: CiliumMesh
-    namespace: kube-system
-    version: #will be filled dynamically in workflow
-      

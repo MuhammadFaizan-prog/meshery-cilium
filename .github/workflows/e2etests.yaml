@@ -4,8 +4,11 @@ on:
   pull_request:
     branches:
       - "*"
-    paths-ignore:
-      - '.github/**'
+    paths:
+      - '**'
+      - '!.github/**'
+      - '.github/scripts/build_design.py'
+      - '.github/workflows/e2etests.yaml'
   release:
     types: [published]
 jobs:
@@ -26,30 +29,43 @@ jobs:
             fi
       - name: Get latest release tag
         id: glrt
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          NEW_CILIUM_VERSION=$(curl --silent "https://api.github.com/repos/cilium/cilium/releases" | jq ' .[] | select(.tag_name | test("rc*") | not) .tag_name' | sed -n 1p$'\n' | tr -d '"')
-          echo "::set-output name=release::$NEW_CILIUM_VERSION"
-      - name: Change service mesh version in patternfile
-        run: | 
-           yq e -i '.services.cilium.version="${{ steps.glrt.outputs.release }}"' ./.github/install/deploy.yaml 
-           cat ./.github/install/deploy.yaml
+          set -euo pipefail
+          release=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+            https://api.github.com/repos/cilium/cilium/releases/latest | jq -r '.tag_name')
+          [[ "$release" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+      - name: Render the Cilium design
+        env:
+          VERSION: ${{ steps.glrt.outputs.release }}
+        run: |
+          set -euo pipefail
+          helm repo add cilium https://helm.cilium.io
+          helm template cilium cilium/cilium --version "${VERSION#v}" \
+            --namespace kube-system --set operator.replicas=1 > cilium.yaml
+          yq -N -o=json -I=0 'select(. != null)' cilium.yaml |
+            python3 .github/scripts/build_design.py cilium "cilium cilium-operator" > deploy.json
+          jq '{name, schemaVersion, components: [.components[] | "\(.component.kind)/\(.displayName)"]}' deploy.json
       - name: Uploading file
         uses: actions/upload-artifact@v4
         with:
           name: patternfile
-          path: ./.github/install/deploy.yaml 
+          path: deploy.json
+          if-no-files-found: error
 
   TestCilium:
     needs: SetPatternfile
     uses: meshery/meshery/.github/workflows/test_adaptersv2.yaml@master
     with:
-      expected_resources: cilium
-      expected_resources_types: pod
-      expected_resources_namespaces: kube-system
+      expected_resources: cilium,cilium-operator
+      expected_resources_types: pod,pod
+      expected_resources_namespaces: kube-system,kube-system
       deployment_url: https://raw.githubusercontent.com/meshery/meshery/master/install/deployment_yamls/k8s/meshery-cilium-deployment.yaml
       service_url: https://raw.githubusercontent.com/meshery/meshery/master/install/deployment_yamls/k8s/meshery-cilium-service.yaml
       adapter_name: cilium
-      patternfile_name: deploy.yaml
+      patternfile_name: deploy.json
       provider: Local
       k8s_version: v1.29.0
       sm_version: ${{ needs.SetPatternfile.outputs.sm_version }}
